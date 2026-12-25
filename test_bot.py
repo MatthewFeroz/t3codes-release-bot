@@ -1,3 +1,4 @@
+import datetime as dt
 import io
 import json
 import os
@@ -405,7 +406,8 @@ class BotTests(unittest.TestCase):
                 release(6, 'v-nightly.after', '2026-10-06T00:00:00Z', 'later nightly\n'),
             ])
             with mock.patch('bot.write_summary'):
-                code = execute(store, github, dry_run=False, client=api, sleep=lambda _: None)
+                code = execute(store, github, dry_run=False, client=api, sleep=lambda _: None,
+                               at=dt.datetime(2026, 10, 6, tzinfo=dt.timezone.utc))
             self.assertEqual(code, 0)
             texts = [text for text, _ in api.created]
             self.assertEqual(texts, [
@@ -417,6 +419,47 @@ class BotTests(unittest.TestCase):
             self.assertEqual(store.data['releases']['3']['status'], 'skipped')
             self.assertEqual(store.data['releases']['5']['status'], 'posted')
             self.assertTrue((root / 'posted.json').exists())
+
+    def test_execute_after_an_outage_skips_nightlies_older_than_a_day(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = Store(root / 'posted.json')
+            store.data = {'outage_settled': True, 'releases': {
+                '2': {'tag': 'v-nightly.2', 'published': '2026-10-02T00:00:00Z', 'status': 'in_progress',
+                      'chunks': ['half sent'], 'tweet_ids': [], 'attempted_index': None, 'attempted_at': None},
+            }}
+            github = FakeGitHub([
+                release(2, 'v-nightly.2', '2026-10-02T00:00:00Z', 'half sent'),
+                release(3, 'v-nightly.3', '2026-10-03T00:00:00Z', 'missed'),
+                release(4, 'v-nightly.4', '2026-10-09T12:00:00Z', 'yesterday'),
+                release(5, 'v-nightly.5', '2026-10-10T00:00:00Z', 'today'),
+            ])
+            at = dt.datetime(2026, 10, 10, 6, tzinfo=dt.timezone.utc)
+            api = FakeX()
+            with mock.patch('bot.write_summary'):
+                execute(store, github, dry_run=False, client=api, sleep=lambda _: None, at=at)
+                execute(store, github, dry_run=False, client=api, sleep=lambda _: None, at=at)
+            self.assertEqual([text for text, _ in api.created], [
+                'half sent',
+                'T3Code nightly v-nightly.4\n\nyesterday',
+                'T3Code nightly v-nightly.5\n\ntoday',
+            ])
+            self.assertEqual(store.data['releases']['3']['status'], 'skipped')
+            self.assertEqual(store.data['releases']['3']['reason'], 'outage-backlog')
+
+    def test_execute_posts_the_newest_nightly_even_when_it_is_old(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = Store(Path(temporary) / 'posted.json')
+            store.data = {'outage_settled': True, 'releases': {}}
+            github = FakeGitHub([
+                release(3, 'v-nightly.3', '2026-10-03T00:00:00Z', 'older'),
+                release(4, 'v-nightly.4', '2026-10-04T00:00:00Z', 'newest'),
+            ])
+            api = FakeX()
+            with mock.patch('bot.write_summary'):
+                execute(store, github, dry_run=False, client=api, sleep=lambda _: None,
+                        at=dt.datetime(2026, 10, 10, tzinfo=dt.timezone.utc))
+            self.assertEqual([text for text, _ in api.created], ['T3Code nightly v-nightly.4\n\nnewest'])
 
     def test_create_refuses_over_limit_before_http(self):
         calls = []

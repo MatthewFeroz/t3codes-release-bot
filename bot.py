@@ -42,6 +42,7 @@ SOURCE_REPO = 'pingdotgg/t3code'
 ACCOUNT = 't3codes'
 DEFAULT_LIMIT = 25000
 SHORT_LIMIT = 280
+MAX_BACKLOG_AGE = dt.timedelta(hours=24)
 API = 'https://api.x.com/2'
 SECRET_NAMES = ('X_API_KEY', 'X_API_KEY_SECRET', 'X_ACCESS_TOKEN', 'X_ACCESS_TOKEN_SECRET')
 LOG = logging.getLogger('release-bot')
@@ -584,6 +585,29 @@ def is_pending(release, state):
     return True
 
 
+def split_backlog(pending, state, at):
+    cutoff = (at - MAX_BACKLOG_AGE).strftime('%Y-%m-%dT%H:%M:%SZ')
+    to_post, too_old = [], []
+    for release in pending:
+        row = state['releases'].get(str(release['id'])) or {}
+        keep = release is pending[-1] or release['published_at'] >= cutoff or row.get('status') == 'in_progress'
+        (to_post if keep else too_old).append(release)
+    return to_post, too_old
+
+
+def skip_backlog(store, too_old):
+    for release in too_old:
+        store.data['releases'][str(release['id'])] = {
+            'tag': release['tag_name'],
+            'published': release['published_at'],
+            'status': 'skipped',
+            'reason': 'outage-backlog',
+            'tweet_ids': [],
+        }
+    if too_old:
+        store.save()
+
+
 def checkpoint(path):
     if os.environ.get('BOT_REMOTE_STATE') != '1':
         return
@@ -827,18 +851,21 @@ def format_status(state):
     return '\n'.join(lines) + '\n'
 
 
-def execute(store, github, dry_run, client=None, sleep=time.sleep):
+def execute(store, github, dry_run, client=None, sleep=time.sleep, at=None):
+    at = at or dt.datetime.now(dt.timezone.utc)
     releases = github.nightlies()
     if not releases:
         raise RuntimeError(f'No published nightly releases found on {SOURCE_REPO}.')
     store = prepare_state(store, releases, dry_run)
     pending = [release for release in releases if is_pending(release, store.data)]
+    pending, too_old = split_backlog(pending, store.data, at)
     handled = store.data.get('releases') or {}
     skipped = sum(1 for row in handled.values() if row.get('status') == 'skipped')
     posted = sum(1 for row in handled.values() if row.get('status') == 'posted')
     print(
         f'Nightly source: {SOURCE_REPO} tags containing -nightly. '
-        f'Handled {posted} posted, {skipped} skipped. Pending {len(pending)}.',
+        f'Handled {posted} posted, {skipped} skipped. Pending {len(pending)}. '
+        f'Skipping {len(too_old)} older than 24 hours.',
         flush=True,
     )
     if dry_run:
@@ -856,6 +883,7 @@ def execute(store, github, dry_run, client=None, sleep=time.sleep):
     user_id = client.verify()
     LOG.info('Authenticated as @%s (%s).', ACCOUNT, user_id)
     write_summary(f'## Posted to @{ACCOUNT}\n\n')
+    skip_backlog(store, too_old)
     for release in pending:
         post_release(store, client, user_id, release, sleep)
     print('Run complete.', flush=True)
