@@ -18,7 +18,7 @@ If X rejects a long post with HTTP 400 or 403 because the account cannot post lo
 
 This repository is [MatthewFeroz/t3codes-release-bot](https://github.com/MatthewFeroz/t3codes-release-bot). A workflow here cannot subscribe to release events on `pingdotgg/t3code`, so `.github/workflows/nightly.yml` polls that repo's release list at minute 17 of every hour. Scheduled runs can be delayed by GitHub. The same workflow can be started by hand.
 
-The job checks out `main` and commits `.bot-state/posted.json` before and after each post, so a release that was already sent is not sent again. Nightlies that were already posted, previously skipped, or queued but never sent while the old publisher was stuck are recorded as handled. The newest nightly that has never been sent is posted, and every nightly published after it is posted once. That avoids dumping the outage backlog onto @t3codes.
+The job checks out `main` and commits `.bot-state/posted.json` before and after each post, so a release that was already sent is not sent again. Nightlies that were already posted, previously skipped, or queued but never sent while the old publisher was stuck are recorded as handled. The newest nightly that has never been sent is posted, and every nightly published after it is posted once. If the bot misses more than 24 hours, nightlies older than that are recorded as skipped, except the newest one. That avoids dumping an outage backlog onto @t3codes.
 
 ## Secrets
 
