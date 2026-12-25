@@ -606,6 +606,24 @@ class BotTests(unittest.TestCase):
             self.assertEqual(api.created, [('see today', None)])
             self.assertEqual(store.data['releases']['5']['status'], 'posted')
 
+    def test_empty_nightly_is_skipped_and_later_nightlies_still_post(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = Store(Path(temporary) / 'posted.json')
+            store.data = {'outage_settled': True, 'releases': {}}
+            compare = '**Full Changelog**: https://github.com/pingdotgg/t3code/compare/v-nightly.2...v-nightly.3'
+            github = FakeGitHub([
+                release(3, 'v-nightly.3', '2099-10-03T00:00:00Z', compare),
+                release(4, 'v-nightly.4', '2099-10-03T06:00:00Z', 'later nightly'),
+            ])
+            api = FakeX()
+            with mock.patch('bot.write_summary'):
+                execute(store, github, dry_run=True, client=api, sleep=lambda _: None)
+                self.assertEqual(store.data['releases'], {})
+                execute(store, github, dry_run=False, client=api, sleep=lambda _: None)
+            self.assertEqual([text for text, _ in api.created], ['T3Code nightly v-nightly.4\n\nlater nightly'])
+            self.assertEqual(store.data['releases']['3']['status'], 'skipped')
+            self.assertEqual(store.data['releases']['3']['reason'], 'empty-notes')
+
     def test_retired_vault_cannot_mint_a_token(self):
         with self.assertRaisesRegex(RuntimeError, 'OAuth 1.0a'):
             cloud_auth.access_token()

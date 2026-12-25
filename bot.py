@@ -247,6 +247,10 @@ def is_nightly(release):
     return not release.get('draft') and '-nightly.' in (release.get('tag_name') or '')
 
 
+def has_notes(release):
+    return bool(post_text(str(release.get('body') or '')).strip())
+
+
 def release_text(release):
     """Return nightly notes with links removed.
 
@@ -687,6 +691,18 @@ def post_release(store, client, user_id, release, sleep):
     release_id = str(release['id'])
     row = store.data['releases'].get(release_id)
     if not row or row.get('status') != 'in_progress':
+        if not has_notes(release):
+            store.data['releases'][release_id] = {
+                'tag': release['tag_name'],
+                'published': release['published_at'],
+                'status': 'skipped',
+                'reason': 'empty-notes',
+                'tweet_ids': [],
+            }
+            store.save()
+            LOG.warning('Skipped %s: its release notes are empty.', release['tag_name'])
+            write_summary(f'- {release["tag_name"]}: skipped, its release notes are empty\n')
+            return
         text = nightly_text(release)
         chunks = split_thread(text)
         if ''.join(chunks) != text:
@@ -789,6 +805,9 @@ def render_dry_run(pending):
         lines.append('No new nightly releases.')
         return '\n'.join(lines) + '\n'
     for release in pending:
+        if not has_notes(release):
+            lines.append(f'{release["tag_name"]}: skipped, its release notes are empty.')
+            continue
         text = nightly_text(release)
         chunks = split_thread(text)
         lines.append(
